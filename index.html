@@ -52,13 +52,15 @@
         <div class="bg-white w-full h-[90vh] rounded-t-3xl p-5 flex flex-col">
             <div class="flex justify-between items-center mb-4"><h2 id="modal-title" class="text-xl font-bold">添加内容</h2><button onclick="closeEditModal()" class="text-gray-500">关闭</button></div>
             <div class="flex-1 overflow-y-auto">
-                <div class="w-full h-64 bg-gray-50 rounded-2xl mb-4 flex items-center justify-center overflow-hidden border-2 border-dashed cursor-pointer" onclick="document.getElementById('image-input').click()">
+                <div class="w-full h-64 bg-gray-50 rounded-2xl mb-4 flex items-center justify-center overflow-hidden border-2 border-dashed cursor-pointer relative" onclick="document.getElementById('image-input').click()">
                     <img id="image-preview" class="w-full h-full object-contain hidden" />
                     <span id="upload-placeholder" class="text-gray-400">点击传图</span>
+                    <!-- 新增：保存图片按钮 -->
+                    <button id="btn-save-img" onclick="event.stopPropagation(); saveImageToDevice()" class="absolute top-2 right-2 bg-black/60 text-white px-3 py-1.5 rounded-lg text-xs font-bold hidden backdrop-blur-sm">保存图片</button>
+                    
                     <input type="file" id="image-input" accept="image/*" class="hidden" onchange="handleImageSelect(event)">
                 </div>
                 
-                <!-- 新增：日期选择器 -->
                 <div class="mb-4 flex items-center bg-gray-50 rounded-xl px-4 py-3 border border-gray-100">
                     <span class="text-gray-500 text-sm mr-2 shrink-0">日期：</span>
                     <input type="date" id="input-date" class="bg-transparent text-teal-700 font-bold outline-none flex-1">
@@ -96,7 +98,6 @@
             const saved = localStorage.getItem('library_data'); 
             if (saved) {
                 appData = JSON.parse(saved);
-                // 兼容旧数据：如果没有 date 字段，把 id(时间戳) 转换过来
                 if (appData.records) {
                     appData.records.forEach(r => {
                         if (!r.date) {
@@ -133,7 +134,6 @@
         function handleSearch() { searchQuery = document.getElementById('search-input').value.trim(); renderList(); }
         function highlightText(text, query) { if (!query) return text; return text.replace(new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'), '<mark>$1</mark>'); }
 
-        // 根据传入的日期字符串(YYYY-MM-DD) 获取月份名称
         function getMonthName(dateStr) {
             if (!dateStr) return "未知时间";
             const parts = dateStr.split('-');
@@ -145,7 +145,6 @@
             let displayRecords = searchQuery ? appData.records : appData.records.filter(r => r.boardId === currentBoardId);
             if (searchQuery) { const q = searchQuery.toLowerCase(); displayRecords = displayRecords.filter(r => r.text && r.text.toLowerCase().includes(q)); }
             
-            // 排序逻辑：优先按照日期(date)倒序，如果日期一样，再按照 id 倒序
             const sorted = [...displayRecords].sort((a, b) => {
                 const dateA = a.date || '';
                 const dateB = b.date || '';
@@ -166,7 +165,6 @@
                     return `<div onclick="openEditModal(${item.id})" class="bg-white rounded-2xl shadow-sm mb-4 overflow-hidden active:scale-[0.98] transition-transform">${item.image ? `<div class="w-full bg-gray-50 flex justify-center"><img src="${item.image}" class="w-full max-h-[60vh] object-contain"></div>` : ''}<div class="p-4">${tag}<p class="text-gray-800 text-[15px] leading-relaxed whitespace-pre-wrap">${text || '无描述'}</p><p class="text-xs text-gray-400 mt-2 font-medium">${item.date || ''}</p></div></div>`;
                 }).join('');
             } else {
-                // 相册视图按传入的日期分组
                 const groupedByMonth = {};
                 sorted.forEach(item => {
                     const month = getMonthName(item.date);
@@ -203,6 +201,8 @@
         function openEditModal(id = null) {
             editingRecordId = id;
             const dateInput = document.getElementById('input-date');
+            const saveImgBtn = document.getElementById('btn-save-img');
+            
             document.getElementById('modal-title').innerText = id ? '编辑内容' : '添加内容';
             document.getElementById('btn-delete').style.display = id ? 'block' : 'none';
             
@@ -215,11 +215,13 @@
                     document.getElementById('image-preview').src = record.image; 
                     document.getElementById('image-preview').classList.remove('hidden'); 
                     document.getElementById('upload-placeholder').classList.add('hidden'); 
+                    saveImgBtn.classList.remove('hidden'); // 显示保存图片按钮
                 } else {
                     currentBase64Image = ''; 
                     document.getElementById('image-preview').src = ''; 
                     document.getElementById('image-preview').classList.add('hidden'); 
                     document.getElementById('upload-placeholder').classList.remove('hidden'); 
+                    saveImgBtn.classList.add('hidden');
                 }
             } else { 
                 currentBase64Image = ''; 
@@ -227,8 +229,8 @@
                 document.getElementById('image-preview').src = ''; 
                 document.getElementById('image-preview').classList.add('hidden'); 
                 document.getElementById('upload-placeholder').classList.remove('hidden'); 
+                saveImgBtn.classList.add('hidden');
                 
-                // 默认填入今天
                 const now = new Date();
                 dateInput.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
             }
@@ -252,10 +254,41 @@
                     document.getElementById('image-preview').src = currentBase64Image;
                     document.getElementById('image-preview').classList.remove('hidden');
                     document.getElementById('upload-placeholder').classList.add('hidden');
+                    document.getElementById('btn-save-img').classList.remove('hidden'); // 传图后也显示按钮
                 }
                 img.src = e.target.result;
             }
             reader.readAsDataURL(file);
+        }
+
+        // ======== 新增：保存图片到相册功能 ========
+        function saveImageToDevice() {
+            if (!currentBase64Image) return;
+            
+            // 将 base64 转成二进制 Blob
+            fetch(currentBase64Image)
+                .then(res => res.blob())
+                .then(blob => {
+                    const file = new File([blob], `图文记录_${Date.now()}.jpg`, { type: "image/jpeg" });
+                    // 如果支持分享（iOS 上会唤起分享菜单，里面有“存储图像”）
+                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                        navigator.share({
+                            files: [file],
+                            title: '保存图片'
+                        }).catch(err => {
+                            if (err.name !== 'AbortError') { alert('保存失败，请尝试长按图片保存。'); }
+                        });
+                    } else {
+                        // 备用方案：直接触发下载
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `图文记录_${Date.now()}.jpg`;
+                        document.body.appendChild(a);
+                        a.click();
+                        setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+                    }
+                });
         }
 
         function saveRecord() {
